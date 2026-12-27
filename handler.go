@@ -12,6 +12,17 @@ type Handler interface {
 	Replace(pointer JSONPointer, modified, current interface{}) []JSONPatch
 }
 
+// StructHandler optionally extends a Handler passed to WithHandler. It can
+// compare structs with custom JSON representations as a single value.
+type StructHandler interface {
+	Handler
+
+	// HandleStruct is called after the replace predicate permits a struct
+	// comparison, except for the built-in time.Time case. Return true to use
+	// the supplied patches (possibly none), or false to walk the fields.
+	HandleStruct(pointer JSONPointer, modified, current interface{}) ([]JSONPatch, bool)
+}
+
 // DefaultHandler implements the Handler
 type DefaultHandler struct{}
 

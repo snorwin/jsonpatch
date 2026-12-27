@@ -277,6 +277,13 @@ func (w *walker) processStruct(modified, current reflect.Value, pointer JSONPoin
 		return w.processString(m, c, pointer)
 	}
 
+	if handler, ok := w.handler.(StructHandler); ok {
+		if patches, handled := handler.HandleStruct(pointer, modified.Interface(), current.Interface()); handled {
+			w.patchList = append(w.patchList, patches...)
+			return nil
+		}
+	}
+
 	// process all struct fields, the order of the fields of the  modified and current JSON object is identical because their types match
 	for j := 0; j < modified.NumField(); j++ {
 		tag := strings.Split(modified.Type().Field(j).Tag.Get(jsonTag), ",")[0]
