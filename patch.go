@@ -88,6 +88,9 @@ func CreateThreeWayJSONPatch(modified, current, original interface{}, options ..
 	}
 
 	// compare modified with current and only keep addition and changes
+	if w.replaceOnKindMismatch {
+		w.kindMismatches = make(map[string]bool)
+	}
 	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix); err != nil {
 		return JSONPatchList{}, err
 	}

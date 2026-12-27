@@ -359,6 +359,25 @@ var _ = Describe("JSONPatch", func() {
 			Ω(err).ShouldNot(HaveOccurred())
 			Ω(list.Raw()).Should(MatchJSON(`[{"op":"replace","path":"/property","value":{"nested":"value"}}]`))
 		})
+
+		It("does not remove children of a replaced value but still removes other keys", func() {
+			original := map[string]interface{}{"property": map[string]interface{}{"old": true}, "property2": true}
+			live := map[string]interface{}{"property": "value", "property2": true}
+			testThreeWayPatchWithExpected(modified, live, original, modified, jsonpatch.ReplaceOnKindMismatch())
+		})
+
+		It("does not remove an empty string after replacing an object", func() {
+			empty := map[string]interface{}{"property": ""}
+			testThreeWayPatchWithExpected(empty, modified, current, empty, jsonpatch.ReplaceOnKindMismatch())
+		})
+
+		It("leaves the entire current value alone when a predicate rejects the replacement", func() {
+			original := map[string]interface{}{"property": map[string]interface{}{"old": true}}
+			filter := jsonpatch.Funcs{
+				ReplaceFunc: func(_ jsonpatch.JSONPointer, _, _ interface{}) bool { return false },
+			}
+			testThreeWayPatchWithExpected(modified, current, original, current, jsonpatch.ReplaceOnKindMismatch(), jsonpatch.WithPredicate(filter))
+		})
 	})
 	Context("CreateJsonPatch_ignore", func() {
 		It("unexported", func() {
@@ -656,7 +675,7 @@ func testPatchWithExpected(modified, current, expected interface{}, options ...j
 	Ω(patchedJSON).Should(MatchJSON(expectedJSON))
 }
 
-func testThreeWayPatchWithExpected(modified, current, original, expected interface{}) {
+func testThreeWayPatchWithExpected(modified, current, original, expected interface{}, options ...jsonpatch.Option) {
 	currentJSON, err := json.Marshal(current)
 	Ω(err).ShouldNot(HaveOccurred())
 	_, err = json.Marshal(modified)
@@ -664,7 +683,7 @@ func testThreeWayPatchWithExpected(modified, current, original, expected interfa
 	expectedJSON, err := json.Marshal(expected)
 	Ω(err).ShouldNot(HaveOccurred())
 
-	list, err := jsonpatch.CreateThreeWayJSONPatch(modified, current, original)
+	list, err := jsonpatch.CreateThreeWayJSONPatch(modified, current, original, options...)
 	Ω(err).ShouldNot(HaveOccurred())
 	if list.Empty() {
 		Ω(currentJSON).Should(MatchJSON(expectedJSON))

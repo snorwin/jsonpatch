@@ -20,13 +20,23 @@ type walker struct {
 	patchList             []JSONPatch
 	ignoredSlices         []IgnorePattern
 	replaceOnKindMismatch bool
+	kindMismatches        map[string]bool
 }
 
 // walk recursively processes the modified and current JSON data structures simultaneously and in every step it compares
 // the value of them with each other
 func (w *walker) walk(modified, current reflect.Value, pointer JSONPointer) error {
+	// A three-way patch already handled this whole value in the first pass.
+	// Even if a predicate rejected the replacement, the original's children
+	// cannot be removed from a current value of a different kind.
+	if len(w.kindMismatches) > 0 && w.kindMismatches[pointer.String()] {
+		return nil
+	}
 	if modified.Kind() != current.Kind() {
 		if w.replaceOnKindMismatch {
+			if w.kindMismatches != nil {
+				w.kindMismatches[pointer.String()] = true
+			}
 			w.replace(pointer, valueOrNil(modified), valueOrNil(current))
 			return nil
 		}
