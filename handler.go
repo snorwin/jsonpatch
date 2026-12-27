@@ -1,5 +1,7 @@
 package jsonpatch
 
+import "encoding/json"
+
 // Handler is the interfaces used by the walker to create patches
 type Handler interface {
 	// Add creates a JSONPatch with an 'add' operation and appends it to the patch list
@@ -41,6 +43,11 @@ func (h *DefaultHandler) Remove(pointer JSONPointer, _ interface{}) []JSONPatch 
 
 // Replace implements Handler
 func (h *DefaultHandler) Replace(pointer JSONPointer, value, _ interface{}) []JSONPatch {
+	// A replace operation requires a value even for null. A nil interface
+	// would be omitted by the JSONPatch.Value omitempty tag.
+	if value == nil {
+		value = json.RawMessage("null")
+	}
 	// The 'replace' operation replaces the value at the target location with a new value
 	return []JSONPatch{
 		{

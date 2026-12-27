@@ -323,6 +323,43 @@ var _ = Describe("JSONPatch", func() {
 			testPatch(I{"value1"}, I{"value1"})
 		})
 	})
+	Context("ReplaceOnKindMismatch", func() {
+		current := map[string]interface{}{"property": "value"}
+		modified := map[string]interface{}{"property": map[string]interface{}{"nested": "value"}}
+
+		It("keeps the default error and opts into a single replacement", func() {
+			_, err := jsonpatch.CreateJSONPatch(modified, current)
+			Ω(err).Should(MatchError("kind does not match at: /property modified: map current: string"))
+
+			list, err := jsonpatch.CreateJSONPatch(modified, current, jsonpatch.ReplaceOnKindMismatch())
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.Raw()).Should(MatchJSON(`[{"op":"replace","path":"/property","value":{"nested":"value"}}]`))
+			testPatchWithExpected(current, modified, current, jsonpatch.ReplaceOnKindMismatch())
+		})
+
+		It("supports changes to and from null", func() {
+			withNull := map[string]interface{}{"property": nil}
+			list, err := jsonpatch.CreateJSONPatch(withNull, current, jsonpatch.ReplaceOnKindMismatch())
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.Raw()).Should(MatchJSON(`[{"op":"replace","path":"/property","value":null}]`))
+			testPatchWithExpected(modified, withNull, modified, jsonpatch.ReplaceOnKindMismatch())
+		})
+
+		It("honors the replace predicate", func() {
+			filter := jsonpatch.Funcs{
+				ReplaceFunc: func(pointer jsonpatch.JSONPointer, _, _ interface{}) bool {
+					return pointer.String() != "/property"
+				},
+			}
+			testPatchWithExpected(modified, current, current, jsonpatch.ReplaceOnKindMismatch(), jsonpatch.WithPredicate(filter))
+		})
+
+		It("emits the replacement once in a three-way patch", func() {
+			list, err := jsonpatch.CreateThreeWayJSONPatch(modified, current, current, jsonpatch.ReplaceOnKindMismatch())
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.Raw()).Should(MatchJSON(`[{"op":"replace","path":"/property","value":{"nested":"value"}}]`))
+		})
+	})
 	Context("CreateJsonPatch_ignore", func() {
 		It("unexported", func() {
 			// add

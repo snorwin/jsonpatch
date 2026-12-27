@@ -44,6 +44,19 @@ func main() {
 ```
 
 ## Options
+### Replace values of different kinds
+By default, comparing values of different Go kinds returns an error. Use
+`ReplaceOnKindMismatch()` to replace the value at the affected path in one operation.
+
+```go
+current := map[string]interface{}{"property": "value"}
+updated := map[string]interface{}{"property": map[string]interface{}{"nested": "value"}}
+patch, err := jsonpatch.CreateJSONPatch(updated, current, jsonpatch.ReplaceOnKindMismatch())
+```
+```json
+[{"op":"replace","path":"/property","value":{"nested":"value"}}]
+```
+
 ### Filter patches using Predicates
 The option `WithPredicate` sets a patch `Predicate` which can be used to filter or validate the patch creation.
 For each kind of patch (`add`, `remove` and `replace`) a dedicated filter function can be configured. The 

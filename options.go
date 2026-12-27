@@ -3,6 +3,14 @@ package jsonpatch
 // Option allow to configure the walker instance
 type Option func(r *walker)
 
+// ReplaceOnKindMismatch replaces the entire value when the modified and current
+// values have different reflect kinds. By default, a mismatch returns an error.
+func ReplaceOnKindMismatch() Option {
+	return func(w *walker) {
+		w.replaceOnKindMismatch = true
+	}
+}
+
 // WithPredicate set a patch Predicate for the walker. This can be used to filter or validate the patch creation
 func WithPredicate(predicate Predicate) Option {
 	return func(w *walker) {
