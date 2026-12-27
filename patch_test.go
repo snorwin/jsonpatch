@@ -8,6 +8,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gmeasure"
 
 	jsonpatch2 "github.com/evanphx/json-patch/v5"
 	"github.com/go-faker/faker/v4"
@@ -483,17 +484,23 @@ var _ = Describe("JSONPatch", func() {
 			})
 		}
 
-		Measure("fuzzy benchmark", func(b Benchmarker) {
+		It("fuzzy benchmark", func() {
 			currentJSON, err := json.Marshal(current)
 			Ω(err).ShouldNot(HaveOccurred())
 			modifiedJSON, err := json.Marshal(modified)
 			Ω(err).ShouldNot(HaveOccurred())
 
+			// Measure the same inputs on each run, outside setup and validation.
+			experiment := gmeasure.NewExperiment("CreateJSONPatch")
 			var list jsonpatch.JSONPatchList
-			_ = b.Time("runtime", func() {
-				list, err = jsonpatch.CreateJSONPatch(modified, current)
-			})
-			Ω(err).ShouldNot(HaveOccurred())
+			for range 100 {
+				experiment.MeasureDuration("runtime", func() {
+					list, err = jsonpatch.CreateJSONPatch(modified, current)
+				})
+				Ω(err).ShouldNot(HaveOccurred())
+			}
+			AddReportEntry(experiment.Name, experiment)
+
 			if list.Empty() {
 				Ω(currentJSON).Should(MatchJSON(modifiedJSON))
 				Ω(list.Len()).Should(Equal(0))
@@ -506,7 +513,7 @@ var _ = Describe("JSONPatch", func() {
 			patchedJSON, err := jsonPatch.Apply(currentJSON)
 			Ω(err).ShouldNot(HaveOccurred())
 			Ω(patchedJSON).Should(MatchJSON(modifiedJSON))
-		}, 100)
+		})
 	})
 	Context("CreateThreeWayJSONPatch_simple", func() {
 		It("should replace and add", func() {
