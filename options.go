@@ -1,5 +1,7 @@
 package jsonpatch
 
+import "slices"
+
 // Option allow to configure the walker instance
 type Option func(r *walker)
 
@@ -14,6 +16,9 @@ func ReplaceOnKindMismatch() Option {
 // WithPredicate set a patch Predicate for the walker. This can be used to filter or validate the patch creation
 func WithPredicate(predicate Predicate) Option {
 	return func(w *walker) {
+		if predicate == nil {
+			predicate = Funcs{}
+		}
 		w.predicate = predicate
 	}
 }
@@ -49,9 +54,9 @@ func IgnoreSliceOrder() Option {
 // and will use instead the value in order to compare  the current and modified JSON.
 // (For structs (and pointers of structs) the value of the JSON field specified in IgnorePattern is used for comparison.)
 // NOTE: ignoring order only works if the elements in each slice are unique
-func IgnoreSliceOrderWithPattern(slices []IgnorePattern) Option {
+func IgnoreSliceOrderWithPattern(ignoredSlices []IgnorePattern) Option {
 	return func(w *walker) {
-		w.ignoredSlices = append(slices, w.ignoredSlices...)
+		w.ignoredSlices = append(slices.Clone(ignoredSlices), w.ignoredSlices...)
 	}
 }
 

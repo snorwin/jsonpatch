@@ -19,6 +19,11 @@ type DefaultHandler struct{}
 
 // Add implements Handler
 func (h *DefaultHandler) Add(pointer JSONPointer, value interface{}) []JSONPatch {
+	// An add operation requires a value even for null. A nil interface
+	// would be omitted by the JSONPatch.Value omitempty tag.
+	if value == nil {
+		value = json.RawMessage("null")
+	}
 	// The 'add' operation either inserts a value into the array at the specified index or adds a new member to the object
 	// NOTE: If the target location specifies an object member that does exist, that member's value is replaced
 	return []JSONPatch{

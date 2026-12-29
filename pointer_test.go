@@ -4,7 +4,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 var _ = Describe("JSONPointer", func() {
@@ -19,6 +19,13 @@ var _ = Describe("JSONPointer", func() {
 		It("should add element", func() {
 			Ω(jsonpatch.ParseJSONPointer("/a/b/c").Add("d").String()).Should(Equal("/a/b/c/d"))
 			Ω(jsonpatch.ParseJSONPointer("/a/b/c").Add("d").Add("e").String()).Should(Equal("/a/b/c/d/e"))
+		})
+		It("should not share elements with other Pointers", func() {
+			original := jsonpatch.ParseJSONPointer("/1/2/3").Add("4")
+			pointer1 := original.Add("5")
+			pointer2 := original.Add("6")
+			Ω(pointer1.String()).Should(Equal("/1/2/3/4/5"))
+			Ω(pointer2.String()).Should(Equal("/1/2/3/4/6"))
 		})
 		It("should not modify original Pointer", func() {
 			original := jsonpatch.ParseJSONPointer("/1/2/3")

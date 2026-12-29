@@ -58,7 +58,10 @@ func CreateJSONPatch(modified, current interface{}, options ...Option) (JSONPatc
 		apply(w)
 	}
 
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix); err != nil {
+	// the value of a partial patch might be omitted in the JSON, hence it is processed like an omitempty struct field
+	partial := len(w.prefix) > 1
+
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix, partial, false); err != nil {
 		return JSONPatchList{}, err
 	}
 
@@ -87,28 +90,30 @@ func CreateThreeWayJSONPatch(modified, current, original interface{}, options ..
 		apply(w)
 	}
 
-	// compare modified with current and only keep addition and changes
-	if w.replaceOnKindMismatch {
-		w.kindMismatches = make(map[string]bool)
-	}
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix); err != nil {
+	// the value of a partial patch might be omitted in the JSON, hence it is processed like an omitempty struct field
+	partial := len(w.prefix) > 1
+
+	// compare modified with original in order to identify the values which have been deleted
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(original), w.prefix, partial, false); err != nil {
 		return JSONPatchList{}, err
 	}
+	deleted := map[string]struct{}{}
 	for _, patch := range w.patchList {
-		if patch.Operation != "remove" {
-			list = append(list, patch)
+		if patch.Operation == "remove" {
+			deleted[patch.Path] = struct{}{}
 		}
 	}
 
 	// reset walker
 	w.patchList = []JSONPatch{}
 
-	// compare modified with original and only keep deletions
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(original), w.prefix); err != nil {
+	// compare modified with current and keep additions and changes, deletions are only kept if the value has been
+	// deleted from the original as well.
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix, partial, false); err != nil {
 		return JSONPatchList{}, err
 	}
 	for _, patch := range w.patchList {
-		if patch.Operation == "remove" {
+		if _, ok := deleted[patch.Path]; ok || patch.Operation != "remove" {
 			list = append(list, patch)
 		}
 	}

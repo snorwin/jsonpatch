@@ -27,7 +27,11 @@ func (p JSONPointer) String() string {
 func (p JSONPointer) Add(elem string) JSONPointer {
 	elem = strings.ReplaceAll(elem, tilde, "~0")
 	elem = strings.ReplaceAll(elem, separator, "~1")
-	return append(p, elem)
+
+	pointer := make(JSONPointer, len(p)+1)
+	copy(pointer, p)
+	pointer[len(p)] = elem
+	return pointer
 }
 
 // Match matches a pattern which is a string JSONPointer which might also contains wildcards

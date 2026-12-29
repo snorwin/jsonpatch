@@ -13,7 +13,7 @@ import (
 	jsonpatch2 "github.com/evanphx/json-patch/v5"
 	"github.com/go-faker/faker/v4"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 type A struct {
@@ -86,6 +86,26 @@ type H struct {
 
 type I struct {
 	I interface{} `json:"i"`
+}
+
+type K struct {
+	Ignored    string `json:"-"`
+	Dash       string `json:"-,"` //nolint:staticcheck // the tag "-," is used on purpose for a field with the name "-"
+	NotIgnored string `json:"notIgnored"`
+}
+
+type J struct {
+	Str       string            `json:"str,omitempty"`
+	Bool      bool              `json:"bool,omitempty"`
+	Int       int               `json:"int,omitempty"`
+	Uint      uint              `json:"uint,omitempty"`
+	Float     float64           `json:"float,omitempty"`
+	Ptr       *string           `json:"ptr,omitempty"`
+	Slice     []string          `json:"slice,omitempty"`
+	Map       map[string]string `json:"map,omitempty"`
+	Interface interface{}       `json:"interface,omitempty"`
+	Time      time.Time         `json:"time,omitzero"`
+	ZeroSlice []string          `json:"zeroSlice,omitzero"`
 }
 
 var _ = Describe("JSONPatch", func() {
@@ -211,8 +231,59 @@ var _ = Describe("JSONPatch", func() {
 			// no change
 			testPatch(C{StructMap: map[string]B{"key1": {Str: "value1", Bool: true}, "key2": {Str: "value2"}}}, C{StructMap: map[string]B{"key1": {Str: "value1", Bool: true}, "key2": {Str: "value2"}}})
 		})
+		It("empty and nil values", func() {
+			// empty string
+			testPatch(C{StrMap: map[string]string{"key1": ""}}, C{StrMap: map[string]string{"key1": "value1"}})
+			testPatch(C{StrMap: map[string]string{"key1": "value1"}}, C{StrMap: map[string]string{"key1": ""}})
+			testPatch(map[string]*string{"key1": new("")}, map[string]*string{"key1": new("value1")})
+			// nil pointer
+			testPatch(C{PtrMap: map[string]*B{"key1": nil}}, C{PtrMap: map[string]*B{"key1": {Str: "value1"}}})
+			testPatch(C{PtrMap: map[string]*B{"key1": {Str: "value1"}}}, C{PtrMap: map[string]*B{"key1": nil}})
+			// empty slice and map
+			testPatch(map[string][]int{"key1": {1, 2}}, map[string][]int{"key1": {}})
+			testPatch(map[string]map[string]int{"key1": {"key2": 1}}, map[string]map[string]int{"key1": {}})
+			// no change
+			testPatch(C{StrMap: map[string]string{"key1": ""}}, C{StrMap: map[string]string{"key1": ""}})
+			testPatch(C{PtrMap: map[string]*B{"key1": nil}}, C{PtrMap: map[string]*B{"key1": nil}})
+		})
 	})
 	Context("CreateJsonPatch_slice", func() {
+		It("empty and nil elements", func() {
+			// empty string
+			testPatch(D{StringSlice: []string{"str1", ""}}, D{StringSlice: []string{"str1", "str2"}})
+			testPatch(D{StringSlice: []string{"str1", "str2"}}, D{StringSlice: []string{"str1", ""}})
+			testPatch(D{StringSlice: []string{"str1", "str2"}}, D{StringSlice: []string{"", "str2"}})
+			testPatch([]string{"", "str2", "str3"}, []string{"str1", "str2", "str3"})
+			testPatch([]*string{new("str1"), new("")}, []*string{new("str1"), new("str2")})
+			testPatch([]interface{}{"", "str2"}, []interface{}{"str1", ""})
+			// nil pointer
+			testPatch(D{PtrSlice: []*B{{Str: "str1"}, nil}}, D{PtrSlice: []*B{{Str: "str1"}, {Str: "str2"}}})
+			testPatch(D{PtrSlice: []*B{{Str: "str1"}, {Str: "str2"}}}, D{PtrSlice: []*B{nil, {Str: "str2"}}})
+			// empty slice and map
+			testPatch([][]int{{1}, {2}, {3}}, [][]int{{1}, {}, {3}})
+			testPatch([]map[string]int{{"key1": 1}, {"key2": 2}}, []map[string]int{{}, {"key2": 2}})
+			testPatch([]map[string]int{{"key1": 1}, {"key2": 2}}, []map[string]int{nil, {"key2": 2}})
+			// struct fields of elements are still added and removed
+			testPatch(D{PtrSlice: []*B{{Str: "str1"}, {}}}, D{PtrSlice: []*B{{}, {Str: "str2"}}})
+			// ignore order
+			testPatchWithExpected([]*string{new("str2"), new("")}, []*string{new("str1"), new("str2")}, []*string{new("str2"), new("")}, jsonpatch.IgnoreSliceOrder())
+			// no change
+			testPatch(D{StringSlice: []string{"", "str2"}}, D{StringSlice: []string{"", "str2"}})
+			testPatch(D{PtrSlice: []*B{nil, {Str: "str2"}}}, D{PtrSlice: []*B{nil, {Str: "str2"}}})
+		})
+		It("empty and nil elements are replaced", func() {
+			list, err := jsonpatch.CreateJSONPatch([]string{"str1", ""}, []string{"", "str2"})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"replace","path":"/0","value":"str1"},{"op":"replace","path":"/1","value":""}]`))
+
+			list, err = jsonpatch.CreateJSONPatch([]*B{nil}, []*B{{Str: "str1"}})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"replace","path":"/0","value":null}]`))
+
+			list, err = jsonpatch.CreateJSONPatch([][]int{{1}}, [][]int{{}})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"replace","path":"/0","value":[1]}]`))
+		})
 		It("int slice", func() {
 			// add
 			testPatch(D{IntSlice: []int{1, 2, 3}}, D{})
@@ -323,6 +394,21 @@ var _ = Describe("JSONPatch", func() {
 			// no change
 			testPatch(I{"value1"}, I{"value1"})
 		})
+		It("nil", func() {
+			// add
+			testPatch(map[string]interface{}{"key1": nil, "key2": 1}, map[string]interface{}{"key2": 1})
+			testPatch([]interface{}{1, nil}, []interface{}{1})
+			testPatch(I{[]interface{}{1, nil}}, I{[]interface{}{1}})
+			// remove
+			testPatch(map[string]interface{}{"key2": 1}, map[string]interface{}{"key1": nil, "key2": 1})
+			testPatch([]interface{}{1}, []interface{}{1, nil})
+			// no change
+			testPatch(map[string]interface{}{"key1": nil}, map[string]interface{}{"key1": nil})
+
+			list, err := jsonpatch.CreateJSONPatch(map[string]interface{}{"key1": nil, "key2": 1}, map[string]interface{}{"key2": 1})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"add","path":"/key1","value":null}]`))
+		})
 	})
 	Context("ReplaceOnKindMismatch", func() {
 		current := map[string]interface{}{"property": "value"}
@@ -397,8 +483,146 @@ var _ = Describe("JSONPatch", func() {
 			// no change
 			testPatchWithExpected(H{Ignored: "new", NotIgnored: "new"}, H{Ignored: "old", NotIgnored: "old"}, H{Ignored: "old", NotIgnored: "new"})
 		})
+		It("ignored with dash", func() {
+			// no change
+			testPatch(K{Ignored: "new"}, K{Ignored: "old"})
+			// replace
+			testPatch(K{Ignored: "new", Dash: "new", NotIgnored: "new"}, K{Ignored: "old", Dash: "old", NotIgnored: "old"})
+		})
+		It("ignore slice order pattern is not modified", func() {
+			patterns := make([]jsonpatch.IgnorePattern, 1, 2)
+			patterns[0] = jsonpatch.IgnorePattern{Pattern: "/ints"}
+			_, err := jsonpatch.CreateJSONPatch(D{}, D{}, jsonpatch.IgnoreSliceOrder(), jsonpatch.IgnoreSliceOrderWithPattern(patterns))
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(patterns[:2]).Should(Equal([]jsonpatch.IgnorePattern{{Pattern: "/ints"}, {}}))
+		})
+	})
+	Context("CreateJsonPatch_omitempty", func() {
+		It("zero values", func() {
+			// add
+			testPatch(J{Str: "value1"}, J{})
+			testPatch(J{Bool: true}, J{})
+			testPatch(J{Int: 1}, J{})
+			testPatch(J{Uint: 1}, J{})
+			testPatch(J{Float: 1.1}, J{})
+			testPatch(J{Interface: 1}, J{})
+			// remove
+			testPatch(J{}, J{Str: "value1"})
+			testPatch(J{}, J{Bool: true})
+			testPatch(J{}, J{Int: 1})
+			testPatch(J{}, J{Uint: 1})
+			testPatch(J{}, J{Float: 1.1})
+			testPatch(J{}, J{Interface: 1})
+			// replace
+			testPatch(J{Str: "value1", Bool: true, Int: 1, Uint: 1, Float: 1.1, Interface: 1}, J{Str: "value2", Bool: true, Int: 2, Uint: 2, Float: 2.1, Interface: 2})
+			// no change
+			testPatch(J{}, J{})
+			testPatch(J{Str: "value1", Bool: true, Int: 1, Uint: 1, Float: 1.1, Interface: 1}, J{Str: "value1", Bool: true, Int: 1, Uint: 1, Float: 1.1, Interface: 1})
+		})
+		It("pointer", func() {
+			// add
+			testPatch(J{Ptr: new("value1")}, J{})
+			testPatch(J{Ptr: new("")}, J{})
+			// remove
+			testPatch(J{}, J{Ptr: new("value1")})
+			testPatch(J{}, J{Ptr: new("")})
+			// replace
+			testPatch(J{Ptr: new("")}, J{Ptr: new("value1")})
+			testPatch(J{Ptr: new("value1")}, J{Ptr: new("")})
+		})
+		It("slice and map", func() {
+			// add
+			testPatch(J{Slice: []string{"value1"}}, J{})
+			testPatch(J{Slice: []string{"value1"}}, J{Slice: []string{}})
+			testPatch(J{Map: map[string]string{"key1": "value1"}}, J{})
+			testPatch(J{Map: map[string]string{"key1": "value1"}}, J{Map: map[string]string{}})
+			// remove
+			testPatch(J{}, J{Slice: []string{"value1", "value2"}})
+			testPatch(J{Slice: []string{}}, J{Slice: []string{"value1", "value2"}})
+			testPatch(J{}, J{Map: map[string]string{"key1": "value1", "key2": "value2"}})
+			testPatch(J{Map: map[string]string{}}, J{Map: map[string]string{"key1": "value1", "key2": "value2"}})
+			// replace
+			testPatch(J{Slice: []string{"value1"}}, J{Slice: []string{"value1", "value2"}})
+			testPatch(J{Map: map[string]string{"key1": "value1"}}, J{Map: map[string]string{"key1": "value1", "key2": "value2"}})
+			// no change
+			testPatch(J{}, J{Slice: []string{}, Map: map[string]string{}})
+			testPatch(J{Slice: []string{}, Map: map[string]string{}}, J{})
+		})
+		It("omitzero", func() {
+			now := time.Now()
+			// add
+			testPatch(J{Time: now}, J{})
+			testPatch(J{ZeroSlice: []string{"value1"}}, J{})
+			testPatch(J{ZeroSlice: []string{}}, J{})
+			// remove
+			testPatch(J{}, J{Time: now})
+			testPatch(J{}, J{ZeroSlice: []string{"value1"}})
+			testPatch(J{}, J{ZeroSlice: []string{}})
+			// replace
+			testPatch(J{Time: now}, J{Time: now.Add(time.Hour)})
+			testPatch(J{ZeroSlice: []string{"value1"}}, J{ZeroSlice: []string{}})
+			testPatch(J{ZeroSlice: []string{}}, J{ZeroSlice: []string{"value1"}})
+		})
+		It("nil pointer, slice and map without omitempty are replaced", func() {
+			// pointer
+			testPatch(G{}, G{A: &A{}})
+			testPatch(G{A: &A{}}, G{})
+			// slice
+			testPatch(D{}, D{StringSlice: []string{"value1"}})
+			testPatch(D{StringSlice: []string{"value1"}}, D{})
+			testPatch(D{}, D{StringSlice: []string{}})
+			testPatch(D{StringSlice: []string{}}, D{})
+			// map
+			testPatch(C{}, C{StrMap: map[string]string{"key1": "value1"}})
+			testPatch(C{StrMap: map[string]string{"key1": "value1"}}, C{})
+			testPatch(C{}, C{StrMap: map[string]string{}})
+			testPatch(C{StrMap: map[string]string{}}, C{})
+			// elements
+			testPatch([][]int{{1}, nil}, [][]int{{1}, {2}})
+			testPatch([]map[string]int{nil}, []map[string]int{{"key1": 1}})
+
+			list, err := jsonpatch.CreateJSONPatch(D{}, D{StringSlice: []string{"value1"}})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"replace","path":"/strs","value":null}]`))
+		})
+		It("empty string without omitempty is replaced", func() {
+			testPatch(H{NotIgnored: ""}, H{NotIgnored: "value1"})
+			testPatch(H{NotIgnored: "value1"}, H{NotIgnored: ""})
+			testPatch(I{new("")}, I{new("value1")})
+
+			list, err := jsonpatch.CreateJSONPatch(H{NotIgnored: ""}, H{NotIgnored: "value1"})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"replace","path":"/notIgnored","value":""}]`))
+		})
+		It("omitted fields are added and removed", func() {
+			list, err := jsonpatch.CreateJSONPatch(J{}, J{Int: 42})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"remove","path":"/int"}]`))
+
+			list, err = jsonpatch.CreateJSONPatch(J{Int: 42}, J{})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"add","path":"/int","value":42}]`))
+
+			list, err = jsonpatch.CreateJSONPatch(J{}, J{Slice: []string{"value1", "value2"}})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"remove","path":"/slice"}]`))
+		})
 	})
 	Context("CreateJsonPatch_with_predicates", func() {
+		It("predicate_nil", func() {
+			testPatchWithExpected(B{Str: "new"}, B{Str: "old"}, B{Str: "new"}, jsonpatch.WithPredicate(nil))
+			testPatchWithExpected([]int{1, 2}, []int{1}, []int{1, 2}, jsonpatch.WithPredicate(nil))
+		})
+		It("predicate_replace_map", func() {
+			predicate := jsonpatch.Funcs{
+				ReplaceFunc: func(_ jsonpatch.JSONPointer, modified, _ interface{}) bool {
+					// do not update maps
+					_, ok := modified.(map[string]string)
+					return !ok
+				},
+			}
+			testPatchWithExpected(C{Str: "new", StrMap: map[string]string{"key1": "new"}}, C{Str: "old", StrMap: map[string]string{"key1": "old"}}, C{Str: "new", StrMap: map[string]string{"key1": "old"}}, jsonpatch.WithPredicate(predicate))
+		})
 		var predicate jsonpatch.Predicate
 		BeforeEach(func() {
 			predicate = jsonpatch.Funcs{
@@ -578,10 +802,38 @@ var _ = Describe("JSONPatch", func() {
 			// replace
 			testThreeWayPatchWithExpected(B{Str: "new"}, B{Str: "old"}, B{Str: "old"}, B{Str: "new"})
 		})
+		It("should remove omitted field only if exists in original", func() {
+			// not remove
+			testThreeWayPatchWithExpected(J{}, J{Int: 42}, J{}, J{Int: 42})
+			// remove
+			testThreeWayPatchWithExpected(J{}, J{Int: 42}, J{Int: 42}, J{})
+		})
+		It("should replace nil values without omitempty", func() {
+			testThreeWayPatchWithExpected(D{IntSlice: []int{1, 2, 3}}, D{IntSlice: []int{1, 2, 3}, StringSlice: []string{"str1"}}, D{IntSlice: []int{1, 2, 3}}, D{IntSlice: []int{1, 2, 3}})
+		})
+		It("should not remove if not exists in current", func() {
+			// omitted struct field
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1}, J{Int: 1, Str: "str1"}, J{Int: 1})
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1}, J{Int: 1, Ptr: new("str1")}, J{Int: 1})
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1}, J{Int: 1, Slice: []string{"str1", "str2"}}, J{Int: 1})
+			// map key
+			testThreeWayPatchWithExpected(C{StrMap: map[string]string{"key1": "value1"}}, C{StrMap: map[string]string{"key1": "value1"}}, C{StrMap: map[string]string{"key1": "value1", "key2": "value2"}}, C{StrMap: map[string]string{"key1": "value1"}})
+			// slice element
+			testThreeWayPatchWithExpected(D{StringSlice: []string{"str1", "str2"}}, D{StringSlice: []string{"str1"}}, D{StringSlice: []string{"str1", "str2", "str3"}}, D{StringSlice: []string{"str1", "str2"}})
+			testThreeWayPatchWithExpected(D{StringSlice: []string{"str1"}}, D{StringSlice: []string{"str1"}}, D{StringSlice: []string{"str1", "str2", "str3"}}, D{StringSlice: []string{"str1"}})
+		})
+		It("should remove based on current", func() {
+			// only the element which exists in original is removed
+			testThreeWayPatchWithExpected(D{StringSlice: []string{"str1"}}, D{StringSlice: []string{"str1", "str2", "str3"}}, D{StringSlice: []string{"str1", "str2"}}, D{StringSlice: []string{"str1", "str3"}})
+			testThreeWayPatchWithExpected(C{StrMap: map[string]string{"key1": "value1"}}, C{StrMap: map[string]string{"key1": "value1", "key2": "value2", "key3": "value3"}}, C{StrMap: map[string]string{"key1": "value1", "key2": "value2"}}, C{StrMap: map[string]string{"key1": "value1", "key3": "value3"}})
+		})
 		It("should remove only if exists in original", func() {
 			// not remove
-			testThreeWayPatchWithExpected(D{IntSlice: []int{1, 2, 3}}, D{IntSlice: []int{1, 2, 3}, StringSlice: []string{"str1"}}, D{IntSlice: []int{1, 2, 3}}, D{IntSlice: []int{1, 2, 3}, StringSlice: []string{"str1"}})
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1, Slice: []string{"str1"}}, J{Int: 1}, J{Int: 1, Slice: []string{"str1"}})
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1, Ptr: new("str1")}, J{Int: 1}, J{Int: 1, Ptr: new("str1")})
 			// remove
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1, Slice: []string{"str1"}}, J{Int: 1, Slice: []string{"str1"}}, J{Int: 1})
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1, Ptr: new("str1")}, J{Int: 1, Ptr: new("str1")}, J{Int: 1})
 			testThreeWayPatchWithExpected(D{IntSlice: []int{1, 2, 3}, StringSlice: []string{}}, D{IntSlice: []int{1, 2, 3}, StringSlice: []string{"str1"}}, D{IntSlice: []int{1, 2, 3}, StringSlice: []string{"str1"}}, D{IntSlice: []int{1, 2, 3}, StringSlice: []string{}})
 		})
 	})

@@ -20,23 +20,14 @@ type walker struct {
 	patchList             []JSONPatch
 	ignoredSlices         []IgnorePattern
 	replaceOnKindMismatch bool
-	kindMismatches        map[string]bool
 }
 
 // walk recursively processes the modified and current JSON data structures simultaneously and in every step it compares
-// the value of them with each other
-func (w *walker) walk(modified, current reflect.Value, pointer JSONPointer) error {
-	// A three-way patch already handled this whole value in the first pass.
-	// Even if a predicate rejected the replacement, the original's children
-	// cannot be removed from a current value of a different kind.
-	if len(w.kindMismatches) > 0 && w.kindMismatches[pointer.String()] {
-		return nil
-	}
+// the value of them with each other. omitempty and omitzero specify whether the value is a struct field with the
+// corresponding JSON tag option.
+func (w *walker) walk(modified, current reflect.Value, pointer JSONPointer, omitempty, omitzero bool) error {
 	if modified.Kind() != current.Kind() {
 		if w.replaceOnKindMismatch {
-			if w.kindMismatches != nil {
-				w.kindMismatches[pointer.String()] = true
-			}
 			w.replace(pointer, valueOrNil(modified), valueOrNil(current))
 			return nil
 		}
@@ -44,37 +35,27 @@ func (w *walker) walk(modified, current reflect.Value, pointer JSONPointer) erro
 	}
 	switch modified.Kind() {
 	case reflect.Struct:
-		return w.processStruct(modified, current, pointer)
+		return w.processStruct(modified, current, pointer, omitzero)
 	case reflect.Pointer:
-		return w.processPtr(modified, current, pointer)
+		return w.processPtr(modified, current, pointer, omitempty || omitzero)
 	case reflect.Slice:
-		return w.processSlice(modified, current, pointer)
+		return w.processSlice(modified, current, pointer, omitempty, omitzero)
 	case reflect.Map:
-		return w.processMap(modified, current, pointer)
+		return w.processMap(modified, current, pointer, omitempty, omitzero)
 	case reflect.Interface:
-		return w.processInterface(modified, current, pointer)
+		return w.processInterface(modified, current, pointer, omitempty || omitzero)
 	case reflect.String:
-		return w.processString(modified, current, pointer)
+		processValue(w, modified.String(), current.String(), pointer, omitempty || omitzero)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		if modified.Int() != current.Int() {
-			w.replace(pointer, modified.Int(), current.Int())
-		}
+		processValue(w, modified.Int(), current.Int(), pointer, omitempty || omitzero)
 	case reflect.Uint, reflect.Uintptr, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		if modified.Uint() != current.Uint() {
-			w.replace(pointer, modified.Uint(), current.Uint())
-		}
+		processValue(w, modified.Uint(), current.Uint(), pointer, omitempty || omitzero)
 	case reflect.Float32:
-		if modified.Float() != current.Float() {
-			w.replace(pointer, float32(modified.Float()), float32(current.Float()))
-		}
+		processValue(w, float32(modified.Float()), float32(current.Float()), pointer, omitempty || omitzero)
 	case reflect.Float64:
-		if modified.Float() != current.Float() {
-			w.replace(pointer, modified.Float(), current.Float())
-		}
+		processValue(w, modified.Float(), current.Float(), pointer, omitempty || omitzero)
 	case reflect.Bool:
-		if modified.Bool() != current.Bool() {
-			w.replace(pointer, modified.Bool(), current.Bool())
-		}
+		processValue(w, modified.Bool(), current.Bool(), pointer, omitempty || omitzero)
 	case reflect.Invalid:
 		// undefined interfaces are ignored for now
 		return nil
@@ -94,65 +75,115 @@ func valueOrNil(v reflect.Value) interface{} {
 }
 
 // processInterface processes reflect.Interface values
-func (w *walker) processInterface(modified reflect.Value, current reflect.Value, pointer JSONPointer) error {
-	// extract the value form the interface and try to process it further
-	if err := w.walk(reflect.ValueOf(modified.Interface()), reflect.ValueOf(current.Interface()), pointer); err != nil {
-		return err
+func (w *walker) processInterface(modified reflect.Value, current reflect.Value, pointer JSONPointer, omit bool) error {
+	if modified.IsNil() && current.IsNil() {
+		return nil
 	}
 
-	return nil
-}
-
-// processString processes reflect.String values
-func (w *walker) processString(modified reflect.Value, current reflect.Value, pointer JSONPointer) error {
-	if modified.String() != current.String() {
-		if modified.String() == "" {
-			w.remove(pointer, current.String())
-		} else if current.String() == "" {
-			w.add(pointer, modified.String())
-		} else {
-			w.replace(pointer, modified.String(), current.String())
+	if omit {
+		if current.IsNil() {
+			w.add(pointer, modified.Interface())
+			return nil
+		}
+		if modified.IsNil() {
+			w.remove(pointer, current.Interface())
+			return nil
 		}
 	}
 
-	return nil
+	// extract the value form the interface and try to process it further
+	return w.walk(reflect.ValueOf(modified.Interface()), reflect.ValueOf(current.Interface()), pointer, false, false)
+}
+
+// processValue processes values of built-in types
+func processValue[T comparable](w *walker, modified, current T, pointer JSONPointer, omit bool) {
+	if modified == current {
+		return
+	}
+
+	if omit {
+		var zero T
+		if current == zero {
+			w.add(pointer, modified)
+			return
+		}
+		if modified == zero {
+			w.remove(pointer, current)
+			return
+		}
+	}
+
+	w.replace(pointer, modified, current)
 }
 
 // processMap processes reflect.Map values
-func (w *walker) processMap(modified reflect.Value, current reflect.Value, pointer JSONPointer) error {
-	// NOTE: currently only map[string]interface{} are supported
-	if len(modified.MapKeys()) > 0 && len(current.MapKeys()) == 0 {
-		w.add(pointer, modified.Interface())
-	} else {
-		it := modified.MapRange()
-		for it.Next() {
-			key := it.Key()
-			if key.Kind() != reflect.String {
-				return fmt.Errorf("only strings are supported as map keys but was: %s at: %s", key.Kind(), pointer)
-			}
+func (w *walker) processMap(modified reflect.Value, current reflect.Value, pointer JSONPointer, omitempty, omitzero bool) error {
+	if w.skip(modified, current, pointer) {
+		return nil
+	}
 
-			val1 := it.Value()
-			val2 := current.MapIndex(key)
-			if val2.Kind() == reflect.Invalid {
-				w.add(pointer.Add(key.String()), val1.Interface())
-			} else {
-				if err := w.walk(val1, val2, pointer.Add(key.String())); err != nil {
-					return err
-				}
+	if modified.IsNil() && current.IsNil() {
+		return nil
+	}
+
+	if omitempty {
+		if modified.Len() == 0 && current.Len() == 0 {
+			return nil
+		}
+		if current.Len() == 0 {
+			w.add(pointer, modified.Interface())
+			return nil
+		}
+		if modified.Len() == 0 {
+			w.remove(pointer, current.Interface())
+			return nil
+		}
+	}
+
+	if omitzero {
+		if current.IsNil() {
+			w.add(pointer, modified.Interface())
+			return nil
+		}
+		if modified.IsNil() {
+			w.remove(pointer, current.Interface())
+			return nil
+		}
+	}
+
+	if modified.IsNil() != current.IsNil() || (modified.Len() > 0 && current.Len() == 0) {
+		// a nil map is encoded as null, hence the map is replaced as a whole
+		w.replace(pointer, modified.Interface(), current.Interface())
+		return nil
+	}
+
+	// NOTE: currently only map[string]interface{} are supported
+	it := modified.MapRange()
+	for it.Next() {
+		key := it.Key()
+		if key.Kind() != reflect.String {
+			return fmt.Errorf("only strings are supported as map keys but was: %s at: %s", key.Kind(), pointer)
+		}
+
+		val1 := it.Value()
+		val2 := current.MapIndex(key)
+		if val2.Kind() == reflect.Invalid {
+			w.add(pointer.Add(key.String()), val1.Interface())
+		} else {
+			if err := w.walk(val1, val2, pointer.Add(key.String()), false, false); err != nil {
+				return err
 			}
 		}
-		it = current.MapRange()
-		for it.Next() {
-			key := it.Key()
-			if key.Kind() != reflect.String {
-				return fmt.Errorf("only strings are supported as map keys but was: %s at: %s", key.Kind(), pointer)
-			}
+	}
+	it = current.MapRange()
+	for it.Next() {
+		key := it.Key()
+		if key.Kind() != reflect.String {
+			return fmt.Errorf("only strings are supported as map keys but was: %s at: %s", key.Kind(), pointer)
+		}
 
-			val1 := modified.MapIndex(key)
-			val2 := it.Value()
-			if val1.Kind() == reflect.Invalid {
-				w.remove(pointer.Add(key.String()), val2.Interface())
-			}
+		if !modified.MapIndex(key).IsValid() {
+			w.remove(pointer.Add(key.String()), it.Value().Interface())
 		}
 	}
 
@@ -160,103 +191,134 @@ func (w *walker) processMap(modified reflect.Value, current reflect.Value, point
 }
 
 // processSlice processes reflect.Slice values
-func (w *walker) processSlice(modified reflect.Value, current reflect.Value, pointer JSONPointer) error {
-	if !w.predicate.Replace(pointer, modified.Interface(), current.Interface()) {
+func (w *walker) processSlice(modified reflect.Value, current reflect.Value, pointer JSONPointer, omitempty, omitzero bool) error {
+	if w.skip(modified, current, pointer) {
 		return nil
 	}
 
-	if modified.Len() > 0 && current.Len() == 0 {
-		w.add(pointer, modified.Interface())
-	} else {
-		var ignoreSliceOrder bool
-		var patchSliceJSONField string
+	if modified.IsNil() && current.IsNil() {
+		return nil
+	}
 
-		// look for a slice tag which pattern matches the pointer
-		for _, ignore := range w.ignoredSlices {
-			if pointer.Match(ignore.Pattern) {
-				ignoreSliceOrder = true
-				patchSliceJSONField = ignore.JSONField
-				break
+	if omitempty {
+		if modified.Len() == 0 && current.Len() == 0 {
+			return nil
+		}
+		if current.Len() == 0 {
+			w.add(pointer, modified.Interface())
+			return nil
+		}
+		if modified.Len() == 0 {
+			w.remove(pointer, current.Interface())
+			return nil
+		}
+	}
+
+	if omitzero {
+		if current.IsNil() {
+			w.add(pointer, modified.Interface())
+			return nil
+		}
+		if modified.IsNil() {
+			w.remove(pointer, current.Interface())
+			return nil
+		}
+	}
+
+	if modified.IsNil() != current.IsNil() || (modified.Len() > 0 && current.Len() == 0) {
+		// a nil slice is encoded as null, hence the slice is replaced as a whole
+		w.replace(pointer, modified.Interface(), current.Interface())
+		return nil
+	}
+
+	var ignoreSliceOrder bool
+	var patchSliceJSONField string
+
+	// look for a slice tag which pattern matches the pointer
+	for _, ignore := range w.ignoredSlices {
+		if pointer.Match(ignore.Pattern) {
+			ignoreSliceOrder = true
+			patchSliceJSONField = ignore.JSONField
+			break
+		}
+	}
+
+	if ignoreSliceOrder {
+		fieldName := jsonFieldNameToFieldName(modified.Type().Elem(), patchSliceJSONField)
+
+		// maps the modified slice elements with the patchSliceKey to their index
+		idxMap1 := map[string]int{}
+		for j := 0; j < modified.Len(); j++ {
+			fieldValue := extractIgnoreSliceOrderMatchValue(modified.Index(j), fieldName)
+			if _, ok := idxMap1[fieldValue]; ok {
+				return fmt.Errorf("ignore slice order failed at %s due to unique match field constraint, duplicated value: %s", pointer, fieldValue)
+			}
+			idxMap1[fieldValue] = j
+		}
+
+		// maps the current slice elements with the patchSliceKey to their index
+		idxMap2 := map[string]int{}
+		for j := 0; j < current.Len(); j++ {
+			fieldValue := extractIgnoreSliceOrderMatchValue(current.Index(j), fieldName)
+			if _, ok := idxMap2[fieldValue]; ok {
+				return fmt.Errorf("ignore slice order failed at %s due to unique match field constraint, duplicated value: %s", pointer, fieldValue)
+			}
+			idxMap2[fieldValue] = j
+		}
+
+		// IMPORTANT: the order of the patches matters, because and add or delete will change the index of your
+		// elements. Therefore, elements are only added at the end of the slice and all elements are updated
+		// before any element is deleted.
+
+		// iterate through the list of modified slice elements in order to identify updated or added elements
+		idxMax := current.Len()
+		for k, idx1 := range idxMap1 {
+			idx2, ok := idxMap2[k]
+			if ok {
+				if err := w.walk(modified.Index(idx1), current.Index(idx2), pointer.Add(strconv.Itoa(idx2)), false, false); err != nil {
+					return err
+				}
+			} else {
+				if ok := w.add(pointer.Add(strconv.Itoa(idxMax)), modified.Index(idx1).Interface()); ok {
+					idxMax++
+				}
 			}
 		}
 
-		if ignoreSliceOrder {
-			fieldName := jsonFieldNameToFieldName(modified.Type().Elem(), patchSliceJSONField)
+		// IMPORTANT: deleting must be done in reverse order
 
-			// maps the modified slice elements with the patchSliceKey to their index
-			idxMap1 := map[string]int{}
-			for j := 0; j < modified.Len(); j++ {
-				fieldValue := extractIgnoreSliceOrderMatchValue(modified.Index(j), fieldName)
-				if _, ok := idxMap1[fieldValue]; ok {
-					return fmt.Errorf("ignore slice order failed at %s due to unique match field constraint, duplicated value: %s", pointer, fieldValue)
-				}
-				idxMap1[fieldValue] = j
+		// iterate through the list of current slice elements in order to identify deleted elements
+		var deleted []int
+		for k, idx2 := range idxMap2 {
+			if _, ok := idxMap1[k]; !ok {
+				deleted = append(deleted, idx2)
 			}
-
-			// maps the current slice elements with the patchSliceKey to their index
-			idxMap2 := map[string]int{}
-			for j := 0; j < current.Len(); j++ {
-				fieldValue := extractIgnoreSliceOrderMatchValue(current.Index(j), fieldName)
-				if _, ok := idxMap2[fieldValue]; ok {
-					return fmt.Errorf("ignore slice order failed at %s due to unique match field constraint, duplicated value: %s", pointer, fieldValue)
-				}
-				idxMap2[fieldValue] = j
+		}
+		sort.Ints(deleted)
+		for j := len(deleted) - 1; j >= 0; j-- {
+			idx2 := deleted[j]
+			w.remove(pointer.Add(strconv.Itoa(idx2)), current.Index(idx2).Interface())
+		}
+	} else {
+		// iterate through both slices and update their elements until on of them is completely processed
+		for j := 0; j < modified.Len() && j < current.Len(); j++ {
+			if err := w.walk(modified.Index(j), current.Index(j), pointer.Add(strconv.Itoa(j)), false, false); err != nil {
+				return err
 			}
-
-			// IMPORTANT: the order of the patches matters, because and add or delete will change the index of your
-			// elements. Therefore, elements are only added at the end of the slice and all elements are updated
-			// before any element is deleted.
-
-			// iterate through the list of modified slice elements in order to identify updated or added elements
-			idxMax := current.Len()
-			for k, idx1 := range idxMap1 {
-				idx2, ok := idxMap2[k]
-				if ok {
-					if err := w.walk(modified.Index(idx1), current.Index(idx2), pointer.Add(strconv.Itoa(idx2))); err != nil {
-						return err
-					}
-				} else {
-					if ok := w.add(pointer.Add(strconv.Itoa(idxMax)), modified.Index(idx1).Interface()); ok {
-						idxMax++
-					}
+		}
+		if modified.Len() > current.Len() {
+			// add the remaining elements of the modified slice
+			idx := current.Len()
+			for j := current.Len(); j < modified.Len(); j++ {
+				if ok := w.add(pointer.Add(strconv.Itoa(idx)), modified.Index(j).Interface()); ok {
+					idx++
 				}
 			}
-
+		} else if modified.Len() < current.Len() {
+			// delete the remaining elements of the current slice
 			// IMPORTANT: deleting must be done in reverse order
-
-			// iterate through the list of current slice elements in order to identify deleted elements
-			var deleted []int
-			for k, idx2 := range idxMap2 {
-				if _, ok := idxMap1[k]; !ok {
-					deleted = append(deleted, idx2)
-				}
-			}
-			sort.Ints(deleted)
-			for j := len(deleted) - 1; j >= 0; j-- {
-				idx2 := deleted[j]
-				w.remove(pointer.Add(strconv.Itoa(idx2)), current.Index(idx2).Interface())
-			}
-		} else {
-			// iterate through both slices and update their elements until on of them is completely processed
-			for j := 0; j < modified.Len() && j < current.Len(); j++ {
-				if err := w.walk(modified.Index(j), current.Index(j), pointer.Add(strconv.Itoa(j))); err != nil {
-					return err
-				}
-			}
-			if modified.Len() > current.Len() {
-				// add the remaining elements of the modified slice
-				idx := current.Len()
-				for j := current.Len(); j < modified.Len(); j++ {
-					if ok := w.add(pointer.Add(strconv.Itoa(idx)), modified.Index(j).Interface()); ok {
-						idx++
-					}
-				}
-			} else if modified.Len() < current.Len() {
-				// delete the remaining elements of the current slice
-				// IMPORTANT: deleting must be done in reverse order
-				for j := current.Len() - 1; j >= modified.Len(); j-- {
-					w.remove(pointer.Add(strconv.Itoa(j)), current.Index(j).Interface())
-				}
+			for j := current.Len() - 1; j >= modified.Len(); j-- {
+				w.remove(pointer.Add(strconv.Itoa(j)), current.Index(j).Interface())
 			}
 		}
 	}
@@ -265,25 +327,61 @@ func (w *walker) processSlice(modified reflect.Value, current reflect.Value, poi
 }
 
 // processPtr processes reflect.Ptr values
-func (w *walker) processPtr(modified reflect.Value, current reflect.Value, pointer JSONPointer) error {
-	if !modified.IsNil() && !current.IsNil() {
-		// the values of the pointers will be processed in a next step
-		if err := w.walk(modified.Elem(), current.Elem(), pointer); err != nil {
-			return err
-		}
-	} else if !modified.IsNil() {
-		w.add(pointer, modified.Elem().Interface())
-	} else if !current.IsNil() {
-		w.remove(pointer, current.Elem().Interface())
+func (w *walker) processPtr(modified reflect.Value, current reflect.Value, pointer JSONPointer, omit bool) error {
+	if modified.IsNil() && current.IsNil() {
+		return nil
 	}
 
-	return nil
+	if omit {
+		if current.IsNil() {
+			w.add(pointer, modified.Elem().Interface())
+			return nil
+		}
+		if modified.IsNil() {
+			w.remove(pointer, current.Elem().Interface())
+			return nil
+		}
+	} else {
+		if current.IsNil() {
+			w.replace(pointer, modified.Elem().Interface(), current.Interface())
+			return nil
+		}
+		if modified.IsNil() {
+			w.replace(pointer, modified.Interface(), current.Elem().Interface())
+			return nil
+		}
+	}
+
+	// the values of the pointers will be processed in a next step
+	return w.walk(modified.Elem(), current.Elem(), pointer, false, false)
 }
 
 // processStruct processes reflect.Struct values
-func (w *walker) processStruct(modified, current reflect.Value, pointer JSONPointer) error {
-	if !w.predicate.Replace(pointer, modified.Interface(), current.Interface()) {
+func (w *walker) processStruct(modified, current reflect.Value, pointer JSONPointer, omitzero bool) error {
+	if w.skip(modified, current, pointer) {
 		return nil
+	}
+
+	if omitzero {
+		modifiedZero, currentZero := modified.IsZero(), current.IsZero()
+		if zero, ok := modified.Interface().(interface{ IsZero() bool }); ok {
+			modifiedZero = zero.IsZero()
+		}
+		if zero, ok := current.Interface().(interface{ IsZero() bool }); ok {
+			currentZero = zero.IsZero()
+		}
+
+		if modifiedZero && currentZero {
+			return nil
+		}
+		if currentZero {
+			w.add(pointer, modified.Interface())
+			return nil
+		}
+		if modifiedZero {
+			w.remove(pointer, current.Interface())
+			return nil
+		}
 	}
 
 	if modified.Type().PkgPath() == "time" && modified.Type().Name() == "Time" {
@@ -296,23 +394,42 @@ func (w *walker) processStruct(modified, current reflect.Value, pointer JSONPoin
 		if err != nil {
 			return err
 		}
-		return w.processString(m, c, pointer)
+		processValue(w, m.String(), c.String(), pointer, false)
+
+		return nil
 	}
 
 	// process all struct fields, the order of the fields of the  modified and current JSON object is identical because their types match
 	for j := 0; j < modified.NumField(); j++ {
-		tag := strings.Split(modified.Type().Field(j).Tag.Get(jsonTag), ",")[0]
+		tag, options, hasOptions := strings.Cut(modified.Type().Field(j).Tag.Get(jsonTag), ",")
 		if tag == "" || tag == "_" || !modified.Field(j).CanInterface() {
 			// struct fields without a JSON tag set or unexported fields are ignored
 			continue
 		}
+		if tag == "-" && !hasOptions {
+			// struct fields with the JSON tag "-" are ignored
+			continue
+		}
 		// process the child's value of the modified and current JSON in a next step
-		if err := w.walk(modified.Field(j), current.Field(j), pointer.Add(tag)); err != nil {
+		omitempty := hasOption(options, "omitempty")
+		omitzero := hasOption(options, "omitzero")
+		if err := w.walk(modified.Field(j), current.Field(j), pointer.Add(tag), omitempty, omitzero); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func hasOption(options, option string) bool {
+	for options != "" {
+		var name string
+		name, options, _ = strings.Cut(options, ",")
+		if name == option {
+			return true
+		}
+	}
+	return false
 }
 
 func toTimeStrValue(v reflect.Value) (reflect.Value, error) {
@@ -363,6 +480,15 @@ func jsonFieldNameToFieldName(t reflect.Type, jsonFieldName string) string {
 	}
 
 	return ""
+}
+
+// skip returns true if the Replace Predicate does not allow to update the value, which stops the recursive processing
+func (w *walker) skip(modified, current reflect.Value, pointer JSONPointer) bool {
+	if funcs, ok := w.predicate.(Funcs); ok && funcs.ReplaceFunc == nil {
+		return false
+	}
+
+	return !w.predicate.Replace(pointer, modified.Interface(), current.Interface())
 }
 
 // add adds an add JSON patch by checking the Predicate first and using the Handler to generate it

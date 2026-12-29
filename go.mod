@@ -1,4 +1,4 @@
-module github.com/snorwin/jsonpatch
+module github.com/snorwin/jsonpatch/v2
 
 go 1.26.7
 
