@@ -58,7 +58,7 @@ func CreateJSONPatch(modified, current interface{}, options ...Option) (JSONPatc
 		apply(w)
 	}
 
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix); err != nil {
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix, false); err != nil {
 		return JSONPatchList{}, err
 	}
 
@@ -91,7 +91,7 @@ func CreateThreeWayJSONPatch(modified, current, original interface{}, options ..
 	if w.replaceOnKindMismatch {
 		w.kindMismatches = make(map[string]bool)
 	}
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix); err != nil {
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix, false); err != nil {
 		return JSONPatchList{}, err
 	}
 	for _, patch := range w.patchList {
@@ -104,7 +104,7 @@ func CreateThreeWayJSONPatch(modified, current, original interface{}, options ..
 	w.patchList = []JSONPatch{}
 
 	// compare modified with original and only keep deletions
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(original), w.prefix); err != nil {
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(original), w.prefix, false); err != nil {
 		return JSONPatchList{}, err
 	}
 	for _, patch := range w.patchList {
