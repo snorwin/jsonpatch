@@ -388,6 +388,21 @@ var _ = Describe("JSONPatch", func() {
 			// no change
 			testPatch(I{"value1"}, I{"value1"})
 		})
+		It("nil", func() {
+			// add
+			testPatch(map[string]interface{}{"key1": nil, "key2": 1}, map[string]interface{}{"key2": 1})
+			testPatch([]interface{}{1, nil}, []interface{}{1})
+			testPatch(I{[]interface{}{1, nil}}, I{[]interface{}{1}})
+			// remove
+			testPatch(map[string]interface{}{"key2": 1}, map[string]interface{}{"key1": nil, "key2": 1})
+			testPatch([]interface{}{1}, []interface{}{1, nil})
+			// no change
+			testPatch(map[string]interface{}{"key1": nil}, map[string]interface{}{"key1": nil})
+
+			list, err := jsonpatch.CreateJSONPatch(map[string]interface{}{"key1": nil, "key2": 1}, map[string]interface{}{"key2": 1})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(list.String()).Should(Equal(`[{"op":"add","path":"/key1","value":null}]`))
+		})
 	})
 	Context("ReplaceOnKindMismatch", func() {
 		current := map[string]interface{}{"property": "value"}
