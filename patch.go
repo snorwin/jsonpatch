@@ -58,7 +58,10 @@ func CreateJSONPatch(modified, current interface{}, options ...Option) (JSONPatc
 		apply(w)
 	}
 
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix, false); err != nil {
+	// the value of a partial patch might be omitted in the JSON, hence it is processed like an omitempty struct field
+	partial := len(w.prefix) > 1
+
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix, partial, false); err != nil {
 		return JSONPatchList{}, err
 	}
 
@@ -87,11 +90,14 @@ func CreateThreeWayJSONPatch(modified, current, original interface{}, options ..
 		apply(w)
 	}
 
+	// the value of a partial patch might be omitted in the JSON, hence it is processed like an omitempty struct field
+	partial := len(w.prefix) > 1
+
 	// compare modified with current and only keep addition and changes
 	if w.replaceOnKindMismatch {
 		w.kindMismatches = make(map[string]bool)
 	}
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix, false); err != nil {
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(current), w.prefix, partial, false); err != nil {
 		return JSONPatchList{}, err
 	}
 	for _, patch := range w.patchList {
@@ -104,7 +110,7 @@ func CreateThreeWayJSONPatch(modified, current, original interface{}, options ..
 	w.patchList = []JSONPatch{}
 
 	// compare modified with original and only keep deletions
-	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(original), w.prefix, false); err != nil {
+	if err := w.walk(reflect.ValueOf(modified), reflect.ValueOf(original), w.prefix, partial, false); err != nil {
 		return JSONPatchList{}, err
 	}
 	for _, patch := range w.patchList {
