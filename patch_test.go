@@ -763,6 +763,22 @@ var _ = Describe("JSONPatch", func() {
 		It("should replace nil values without omitempty", func() {
 			testThreeWayPatchWithExpected(D{IntSlice: []int{1, 2, 3}}, D{IntSlice: []int{1, 2, 3}, StringSlice: []string{"str1"}}, D{IntSlice: []int{1, 2, 3}}, D{IntSlice: []int{1, 2, 3}})
 		})
+		It("should not remove if not exists in current", func() {
+			// omitted struct field
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1}, J{Int: 1, Str: "str1"}, J{Int: 1})
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1}, J{Int: 1, Ptr: new("str1")}, J{Int: 1})
+			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1}, J{Int: 1, Slice: []string{"str1", "str2"}}, J{Int: 1})
+			// map key
+			testThreeWayPatchWithExpected(C{StrMap: map[string]string{"key1": "value1"}}, C{StrMap: map[string]string{"key1": "value1"}}, C{StrMap: map[string]string{"key1": "value1", "key2": "value2"}}, C{StrMap: map[string]string{"key1": "value1"}})
+			// slice element
+			testThreeWayPatchWithExpected(D{StringSlice: []string{"str1", "str2"}}, D{StringSlice: []string{"str1"}}, D{StringSlice: []string{"str1", "str2", "str3"}}, D{StringSlice: []string{"str1", "str2"}})
+			testThreeWayPatchWithExpected(D{StringSlice: []string{"str1"}}, D{StringSlice: []string{"str1"}}, D{StringSlice: []string{"str1", "str2", "str3"}}, D{StringSlice: []string{"str1"}})
+		})
+		It("should remove based on current", func() {
+			// only the element which exists in original is removed
+			testThreeWayPatchWithExpected(D{StringSlice: []string{"str1"}}, D{StringSlice: []string{"str1", "str2", "str3"}}, D{StringSlice: []string{"str1", "str2"}}, D{StringSlice: []string{"str1", "str3"}})
+			testThreeWayPatchWithExpected(C{StrMap: map[string]string{"key1": "value1"}}, C{StrMap: map[string]string{"key1": "value1", "key2": "value2", "key3": "value3"}}, C{StrMap: map[string]string{"key1": "value1", "key2": "value2"}}, C{StrMap: map[string]string{"key1": "value1", "key3": "value3"}})
+		})
 		It("should remove only if exists in original", func() {
 			// not remove
 			testThreeWayPatchWithExpected(J{Int: 1}, J{Int: 1, Slice: []string{"str1"}}, J{Int: 1}, J{Int: 1, Slice: []string{"str1"}})
