@@ -2,7 +2,6 @@
 [![GitHub Action](https://img.shields.io/badge/GitHub-Action-blue)](https://github.com/features/actions)
 [![Documentation](https://img.shields.io/badge/godoc-reference-5272B4.svg)](https://pkg.go.dev/github.com/snorwin/jsonpatch)
 [![Test](https://img.shields.io/github/actions/workflow/status/snorwin/jsonpatch/test.yaml?label=tests&logo=github)](https://github.com/snorwin/sonpatch/actions)
-[![Go Report Card](https://goreportcard.com/badge/github.com/snorwin/jsonpatch)](https://goreportcard.com/report/github.com/snorwin/jsonpatch)
 [![Coverage Status](https://coveralls.io/repos/github/snorwin/jsonpatch/badge.svg?branch=main)](https://coveralls.io/github/snorwin/jsonpatch?branch=main)
 [![Releases](https://img.shields.io/github/v/release/snorwin/jsonpatch)](https://github.com/snorwin/jsonpatch/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -44,19 +43,6 @@ func main() {
 ```
 
 ## Options
-### Replace values of different kinds
-By default, comparing values of different Go kinds returns an error. Use
-`ReplaceOnKindMismatch()` to replace the value at the affected path in one operation.
-
-```go
-current := map[string]interface{}{"property": "value"}
-updated := map[string]interface{}{"property": map[string]interface{}{"nested": "value"}}
-patch, err := jsonpatch.CreateJSONPatch(updated, current, jsonpatch.ReplaceOnKindMismatch())
-```
-```json
-[{"op":"replace","path":"/property","value":{"nested":"value"}}]
-```
-
 ### Filter patches using Predicates
 The option `WithPredicate` sets a patch `Predicate` which can be used to filter or validate the patch creation.
 For each kind of patch (`add`, `remove` and `replace`) a dedicated filter function can be configured. The 
@@ -210,4 +196,46 @@ func main() {
 ```
 ```json
 [{"op":"add","path":"/pseudonyms/2","value":"Jonny"},{"op":"remove","path":"/pseudonyms/1"},{"op":"replace","path":"/jobs/1/volunteer","value":true},{"op":"replace","path":"/jobs/0/position","value":"Senior Software Engineer"}]
+```
+
+### Replace values of different kinds
+By default, comparing values of different Go kinds returns an error. The option `ReplaceOnKindMismatch` replaces
+the value at the affected path in one operation instead.
+
+#### Example
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/snorwin/jsonpatch"
+)
+
+type Person struct {
+	Name    string      `json:"name"`
+	Contact interface{} `json:"contact"`
+}
+
+type Contact struct {
+	Email string `json:"email"`
+	Phone string `json:"phone"`
+}
+
+func main() {
+	original := &Person{
+		Name:    "John Doe",
+		Contact: "john.doe@example.com",
+	}
+	updated := &Person{
+		Name:    "John Doe",
+		Contact: Contact{Email: "john.doe@example.com", Phone: "+41 00 000 00 00"},
+	}
+
+	patch, _ := jsonpatch.CreateJSONPatch(updated, original, jsonpatch.ReplaceOnKindMismatch())
+	fmt.Println(patch.String())
+}
+```
+```json
+[{"op":"replace","path":"/contact","value":{"email":"john.doe@example.com","phone":"+41 00 000 00 00"}}]
 ```
