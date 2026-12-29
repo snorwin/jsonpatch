@@ -14,18 +14,32 @@ const (
 )
 
 type walker struct {
-	predicate     Predicate
-	handler       Handler
-	prefix        []string
-	patchList     []JSONPatch
-	ignoredSlices []IgnorePattern
+	predicate             Predicate
+	handler               Handler
+	prefix                []string
+	patchList             []JSONPatch
+	ignoredSlices         []IgnorePattern
+	replaceOnKindMismatch bool
+	kindMismatches        map[string]bool
 }
 
 // walk recursively processes the modified and current JSON data structures simultaneously and in every step it compares
 // the value of them with each other
 func (w *walker) walk(modified, current reflect.Value, pointer JSONPointer) error {
-	// the data structures of both JSON objects must be identical
+	// A three-way patch already handled this whole value in the first pass.
+	// Even if a predicate rejected the replacement, the original's children
+	// cannot be removed from a current value of a different kind.
+	if len(w.kindMismatches) > 0 && w.kindMismatches[pointer.String()] {
+		return nil
+	}
 	if modified.Kind() != current.Kind() {
+		if w.replaceOnKindMismatch {
+			if w.kindMismatches != nil {
+				w.kindMismatches[pointer.String()] = true
+			}
+			w.replace(pointer, valueOrNil(modified), valueOrNil(current))
+			return nil
+		}
 		return fmt.Errorf("kind does not match at: %s modified: %s current: %s", pointer, modified.Kind(), current.Kind())
 	}
 	switch modified.Kind() {
@@ -69,6 +83,14 @@ func (w *walker) walk(modified, current reflect.Value, pointer JSONPointer) erro
 	}
 
 	return nil
+}
+
+// A JSON null unwrapped from an interface has no valid reflect.Value.
+func valueOrNil(v reflect.Value) interface{} {
+	if !v.IsValid() {
+		return nil
+	}
+	return v.Interface()
 }
 
 // processInterface processes reflect.Interface values
