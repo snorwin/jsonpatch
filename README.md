@@ -93,6 +93,16 @@ func main() {
 ```
 
 
+### Handle structs with custom JSON representations
+
+A struct such as Kubernetes' `intstr.IntOrString` encodes as one JSON value.
+To patch the value at its own path, pass a [`StructHandler`](handler.go) to
+`WithHandler`. In `HandleStruct`, check the type of `modified` and return
+`nil, false` for types that should be walked normally. For a recognized type,
+return `nil, true` if the JSON values are equal or
+`h.Replace(pointer, modified, current), true` to replace the entire value.
+See the [numeric or named port example](struct_handler_test.go).
+
 ### Create partial patches
 The option `WithPrefix` is used to specify a JSON pointer prefix if only a sub part of JSON structure needs to be patched,
 but the patch still need to be applied on the entire JSON object.
