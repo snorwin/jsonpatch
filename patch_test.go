@@ -88,6 +88,12 @@ type I struct {
 	I interface{} `json:"i"`
 }
 
+type K struct {
+	Ignored    string `json:"-"`
+	Dash       string `json:"-,"`
+	NotIgnored string `json:"notIgnored"`
+}
+
 type J struct {
 	Str       string            `json:"str,omitempty"`
 	Bool      bool              `json:"bool,omitempty"`
@@ -477,6 +483,19 @@ var _ = Describe("JSONPatch", func() {
 			// no change
 			testPatchWithExpected(H{Ignored: "new", NotIgnored: "new"}, H{Ignored: "old", NotIgnored: "old"}, H{Ignored: "old", NotIgnored: "new"})
 		})
+		It("ignored with dash", func() {
+			// no change
+			testPatch(K{Ignored: "new"}, K{Ignored: "old"})
+			// replace
+			testPatch(K{Ignored: "new", Dash: "new", NotIgnored: "new"}, K{Ignored: "old", Dash: "old", NotIgnored: "old"})
+		})
+		It("ignore slice order pattern is not modified", func() {
+			patterns := make([]jsonpatch.IgnorePattern, 1, 2)
+			patterns[0] = jsonpatch.IgnorePattern{Pattern: "/ints"}
+			_, err := jsonpatch.CreateJSONPatch(D{}, D{}, jsonpatch.IgnoreSliceOrder(), jsonpatch.IgnoreSliceOrderWithPattern(patterns))
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(patterns[:2]).Should(Equal([]jsonpatch.IgnorePattern{{Pattern: "/ints"}, {}}))
+		})
 	})
 	Context("CreateJsonPatch_omitempty", func() {
 		It("zero values", func() {
@@ -590,6 +609,20 @@ var _ = Describe("JSONPatch", func() {
 		})
 	})
 	Context("CreateJsonPatch_with_predicates", func() {
+		It("predicate_nil", func() {
+			testPatchWithExpected(B{Str: "new"}, B{Str: "old"}, B{Str: "new"}, jsonpatch.WithPredicate(nil))
+			testPatchWithExpected([]int{1, 2}, []int{1}, []int{1, 2}, jsonpatch.WithPredicate(nil))
+		})
+		It("predicate_replace_map", func() {
+			predicate := jsonpatch.Funcs{
+				ReplaceFunc: func(_ jsonpatch.JSONPointer, modified, _ interface{}) bool {
+					// do not update maps
+					_, ok := modified.(map[string]string)
+					return !ok
+				},
+			}
+			testPatchWithExpected(C{Str: "new", StrMap: map[string]string{"key1": "new"}}, C{Str: "old", StrMap: map[string]string{"key1": "old"}}, C{Str: "new", StrMap: map[string]string{"key1": "old"}}, jsonpatch.WithPredicate(predicate))
+		})
 		var predicate jsonpatch.Predicate
 		BeforeEach(func() {
 			predicate = jsonpatch.Funcs{

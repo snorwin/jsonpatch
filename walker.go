@@ -3,7 +3,6 @@ package jsonpatch
 import (
 	"fmt"
 	"reflect"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -119,6 +118,10 @@ func processValue[T comparable](w *walker, modified, current T, pointer JSONPoin
 
 // processMap processes reflect.Map values
 func (w *walker) processMap(modified reflect.Value, current reflect.Value, pointer JSONPointer, omitempty, omitzero bool) error {
+	if w.skip(modified, current, pointer) {
+		return nil
+	}
+
 	if modified.IsNil() && current.IsNil() {
 		return nil
 	}
@@ -179,10 +182,8 @@ func (w *walker) processMap(modified reflect.Value, current reflect.Value, point
 			return fmt.Errorf("only strings are supported as map keys but was: %s at: %s", key.Kind(), pointer)
 		}
 
-		val1 := modified.MapIndex(key)
-		val2 := it.Value()
-		if val1.Kind() == reflect.Invalid {
-			w.remove(pointer.Add(key.String()), val2.Interface())
+		if !modified.MapIndex(key).IsValid() {
+			w.remove(pointer.Add(key.String()), it.Value().Interface())
 		}
 	}
 
@@ -191,7 +192,7 @@ func (w *walker) processMap(modified reflect.Value, current reflect.Value, point
 
 // processSlice processes reflect.Slice values
 func (w *walker) processSlice(modified reflect.Value, current reflect.Value, pointer JSONPointer, omitempty, omitzero bool) error {
-	if !w.predicate.Replace(pointer, modified.Interface(), current.Interface()) {
+	if w.skip(modified, current, pointer) {
 		return nil
 	}
 
@@ -357,7 +358,7 @@ func (w *walker) processPtr(modified reflect.Value, current reflect.Value, point
 
 // processStruct processes reflect.Struct values
 func (w *walker) processStruct(modified, current reflect.Value, pointer JSONPointer, omitzero bool) error {
-	if !w.predicate.Replace(pointer, modified.Interface(), current.Interface()) {
+	if w.skip(modified, current, pointer) {
 		return nil
 	}
 
@@ -400,21 +401,35 @@ func (w *walker) processStruct(modified, current reflect.Value, pointer JSONPoin
 
 	// process all struct fields, the order of the fields of the  modified and current JSON object is identical because their types match
 	for j := 0; j < modified.NumField(); j++ {
-		options := strings.Split(modified.Type().Field(j).Tag.Get(jsonTag), ",")
-		tag := options[0]
+		tag, options, hasOptions := strings.Cut(modified.Type().Field(j).Tag.Get(jsonTag), ",")
 		if tag == "" || tag == "_" || !modified.Field(j).CanInterface() {
 			// struct fields without a JSON tag set or unexported fields are ignored
 			continue
 		}
+		if tag == "-" && !hasOptions {
+			// struct fields with the JSON tag "-" are ignored
+			continue
+		}
 		// process the child's value of the modified and current JSON in a next step
-		omitempty := slices.Contains(options[1:], "omitempty")
-		omitzero := slices.Contains(options[1:], "omitzero")
+		omitempty := hasOption(options, "omitempty")
+		omitzero := hasOption(options, "omitzero")
 		if err := w.walk(modified.Field(j), current.Field(j), pointer.Add(tag), omitempty, omitzero); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func hasOption(options, option string) bool {
+	for options != "" {
+		var name string
+		name, options, _ = strings.Cut(options, ",")
+		if name == option {
+			return true
+		}
+	}
+	return false
 }
 
 func toTimeStrValue(v reflect.Value) (reflect.Value, error) {
@@ -465,6 +480,15 @@ func jsonFieldNameToFieldName(t reflect.Type, jsonFieldName string) string {
 	}
 
 	return ""
+}
+
+// skip returns true if the Replace Predicate does not allow to update the value, which stops the recursive processing
+func (w *walker) skip(modified, current reflect.Value, pointer JSONPointer) bool {
+	if funcs, ok := w.predicate.(Funcs); ok && funcs.ReplaceFunc == nil {
+		return false
+	}
+
+	return !w.predicate.Replace(pointer, modified.Interface(), current.Interface())
 }
 
 // add adds an add JSON patch by checking the Predicate first and using the Handler to generate it
