@@ -13,7 +13,7 @@ import (
 	jsonpatch2 "github.com/evanphx/json-patch/v5"
 	"github.com/go-faker/faker/v4"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 type A struct {

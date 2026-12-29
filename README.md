@@ -1,6 +1,6 @@
 # jsonpatch
 [![GitHub Action](https://img.shields.io/badge/GitHub-Action-blue)](https://github.com/features/actions)
-[![Documentation](https://img.shields.io/badge/godoc-reference-5272B4.svg)](https://pkg.go.dev/github.com/snorwin/jsonpatch)
+[![Documentation](https://img.shields.io/badge/godoc-reference-5272B4.svg)](https://pkg.go.dev/github.com/snorwin/jsonpatch/v2)
 [![Test](https://img.shields.io/github/actions/workflow/status/snorwin/jsonpatch/test.yaml?label=tests&logo=github)](https://github.com/snorwin/sonpatch/actions)
 [![Coverage Status](https://coveralls.io/repos/github/snorwin/jsonpatch/badge.svg?branch=main)](https://coveralls.io/github/snorwin/jsonpatch?branch=main)
 [![Releases](https://img.shields.io/github/v/release/snorwin/jsonpatch)](https://github.com/snorwin/jsonpatch/releases)
@@ -17,7 +17,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 type Person struct {
@@ -56,7 +56,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 type Job struct {
@@ -104,7 +104,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 type Person struct {
@@ -155,7 +155,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 type Person struct {
@@ -210,7 +210,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 type Person struct {

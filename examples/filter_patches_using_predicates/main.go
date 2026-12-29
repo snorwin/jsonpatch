@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/snorwin/jsonpatch"
+	"github.com/snorwin/jsonpatch/v2"
 )
 
 type Job struct {
