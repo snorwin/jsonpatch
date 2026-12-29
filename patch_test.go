@@ -90,7 +90,7 @@ type I struct {
 
 type K struct {
 	Ignored    string `json:"-"`
-	Dash       string `json:"-,"`
+	Dash       string `json:"-,"` //nolint:staticcheck // the tag "-," is used on purpose for a field with the name "-"
 	NotIgnored string `json:"notIgnored"`
 }
 
